@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'login_page.dart';
+import 'setting_page.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -134,6 +135,14 @@ class _ProfilePageState extends State<ProfilePage> {
             icon: const Icon(Icons.edit_note, color: Colors.white),
             onPressed: _showEditProfileDialog,
           ),
+          IconButton(
+      icon: const Icon(Icons.settings_rounded),
+      tooltip: 'Pengaturan',
+      onPressed: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const SettingsPage()),
+      ),
+    ),
           IconButton(
             icon: const Icon(Icons.logout, color: Colors.white),
             onPressed: _logout,

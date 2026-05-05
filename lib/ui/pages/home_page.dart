@@ -600,7 +600,7 @@ class _HomePageState extends State<HomePage> {
                         item['image_path'] as String,
                         width: double.infinity,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) =>
+                        errorBuilder: (_, _, _) =>
                             _cardColorFallback(headerColor, item['category']),
                       )
                     : _cardColorFallback(headerColor, item['category']),
@@ -676,7 +676,7 @@ class _HomePageState extends State<HomePage> {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 15),
                   itemCount: 5,
-                  itemBuilder: (_, __) => Container(
+                  itemBuilder: (_, _) => Container(
                     width: 80,
                     margin: const EdgeInsets.symmetric(horizontal: 5),
                     decoration: BoxDecoration(
@@ -791,7 +791,7 @@ class _HomePageState extends State<HomePage> {
                     ? Image.asset(
                         item['image_path'] as String,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) =>
+                        errorBuilder: (_, _, _) =>
                             _cardColorFallback(headerColor, item['category']),
                       )
                     : _cardColorFallback(headerColor, item['category']),
@@ -854,7 +854,7 @@ class _HomePageState extends State<HomePage> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 15),
               itemCount: 3,
-              itemBuilder: (_, __) => Container(
+              itemBuilder: (_, _) => Container(
                 width: 130,
                 margin: const EdgeInsets.symmetric(horizontal: 5),
                 decoration: BoxDecoration(

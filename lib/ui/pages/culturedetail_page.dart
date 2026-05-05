@@ -98,7 +98,7 @@ class _CultureDetailPageState extends State<CultureDetailPage> {
                   ? Image.asset(
                       widget.imagePath,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) =>
+                      errorBuilder: (_, _, _) =>
                           _headerColorFallback(headerColor),
                     )
                   : _headerColorFallback(headerColor),

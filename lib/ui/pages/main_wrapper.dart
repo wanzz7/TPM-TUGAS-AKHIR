@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'home_page.dart';
 import 'map_page.dart';
-import 'tools_page.dart';
 import 'games_page.dart';
 import 'profile_page.dart';
 
@@ -20,7 +19,6 @@ class _MainWrapperState extends State<MainWrapper> {
   final List<Widget> _pages = [
     HomePage(),
     MapPage(),
-    ToolsPage(),
     GamesPage(),
     ProfilePage(),
   ];
@@ -43,11 +41,7 @@ class _MainWrapperState extends State<MainWrapper> {
         },
         items: [
           BottomNavigationBarItem(icon: Icon(Icons.home), label: "Beranda"),
-          BottomNavigationBarItem(icon: Icon(Icons.map), label: "LBS"),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.architecture),
-            label: "Tools",
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.map), label: "Maps"),
           BottomNavigationBarItem(
             icon: Icon(Icons.videogame_asset),
             label: "Games",

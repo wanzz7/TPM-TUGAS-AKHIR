@@ -28,6 +28,7 @@ dependencies:
   timezone: ^0.9.4
   url_launcher: ^6.2.5
   geocoding: ^3.0.0
+  http: ^1.2.0
 
 dev_dependencies:
   flutter_test:
@@ -41,3 +42,4 @@ flutter:
     - .env
     - assets/sounds/
     - assets/images/
+    - assets/dataset-wisata-jogja-sekitar.csv
