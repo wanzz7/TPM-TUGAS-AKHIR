@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:warisanbudaya/services/csv_service.dart'; // sesuaikan path relatif
+import 'package:warisanbudaya/services/csv_service.dart';
 import 'package:warisanbudaya/services/setting_service.dart';
 import 'package:intl/intl.dart';
 
@@ -25,7 +25,7 @@ class PlaceInfo {
   final String? website;
   final List<OpeningHoursDay> openingHours;
   final bool? isOpenNow;
-  final String? photoName; // Places API New: resource name
+  final String? photoName;
   final String? ticketPrice;
   final String? category;
   final String? description;
@@ -66,7 +66,7 @@ class _MarkerData {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  DATA LOKAL – Harga tiket & deskripsi tempat wisata Yogyakarta
+//  DATA LOKAL
 // ══════════════════════════════════════════════════════════════════════════════
 
 class LocalPlaceData {
@@ -176,97 +176,124 @@ class _MapPageState extends State<MapPage> with TickerProviderStateMixin {
 
   // ── Marker data ──────────────────────────────────────────────────────────
   late List<_MarkerData> _markerDataList;
-  Future<String?> _resolveTicketPrice(LatLng? position, String? localFallback) async {
-  await WisataDataService.instance.load();
- 
-  String? rawPrice;
- 
-  if (position != null) {
-    final entry = WisataDataService.instance.findNearest(position);
-    if (entry != null) rawPrice = entry.formattedTicketPrice;
+
+  // ── Settings listener (named so it can be removed) ───────────────────────
+  late VoidCallback _settingsListener;
+
+  // ══════════════════════════════════════════════════════════════════════════
+  //  HELPERS — Ticket price & time conversion
+  // ══════════════════════════════════════════════════════════════════════════
+
+  Future<String?> _resolveTicketPrice(
+      LatLng? position, String? localFallback) async {
+    await WisataDataService.instance.load();
+
+    String? rawPrice;
+
+    if (position != null) {
+      final entry = WisataDataService.instance.findNearest(position);
+      if (entry != null) rawPrice = entry.formattedTicketPrice;
+    }
+
+    rawPrice ??= localFallback;
+
+    return SettingsService.instance.convertTicketPriceText(rawPrice);
   }
- 
-  rawPrice ??= localFallback;
- 
-  // [PATCH] Konversi ke mata uang yang dipilih user
-  return SettingsService.instance.convertTicketPriceText(rawPrice);
 
-  
-}
-
-// ✅ TAMBAHKAN DI SINI (LUAR FUNCTION)
-TimeOfDay? _parseTime(String input) {
-  try {
-    final clean = input.replaceAll('.', ':');
-    final parts = clean.split(':');
-    return TimeOfDay(
-      hour: int.parse(parts[0]),
-      minute: int.parse(parts[1]),
-    );
-  } catch (_) {
-    return null;
+  // ✅ FIX: parseTime lebih defensif — buang label teks, handle format beragam
+  TimeOfDay? _parseTime(String input) {
+    try {
+      // Buang label seperti "WIB", "WITA", dan spasi ekstra
+      final clean = input
+          .replaceAll(RegExp(r'[A-Za-z]'), '')
+          .replaceAll('.', ':')
+          .trim();
+      final parts = clean.split(':');
+      if (parts.length < 2) return null;
+      final hour = int.tryParse(parts[0].trim());
+      final minute = int.tryParse(parts[1].trim());
+      if (hour == null || minute == null) return null;
+      return TimeOfDay(hour: hour, minute: minute);
+    } catch (_) {
+      return null;
+    }
   }
-}
 
-String _convertHours(String hours) {
-  try {
-    final parts = hours.split('–');
-    if (parts.length != 2) return hours;
+  // ✅ FIX: _convertHours lebih defensif — handle en-dash, format "Tutup", dll
+  String _convertHours(String hours) {
+    try {
+      // Handle format non-rentang seperti "Tutup" atau "24 Jam"
+      if (!hours.contains('–') && !hours.contains('-')) return hours;
 
-    final open = _parseTime(parts[0].trim());
-    final close = _parseTime(parts[1].trim());
+      // Normalize berbagai jenis dash ke '-'
+      final normalized = hours.replaceAll('–', '-');
+      final parts = normalized.split('-');
+      if (parts.length != 2) return hours;
 
-    if (open == null || close == null) return hours;
+      final open = _parseTime(parts[0].trim());
+      final close = _parseTime(parts[1].trim());
 
-    final now = DateTime.now();
+      if (open == null || close == null) return hours;
 
-    final openWib = DateTime(now.year, now.month, now.day, open.hour, open.minute);
-    final closeWib = DateTime(now.year, now.month, now.day, close.hour, close.minute);
+      final now = DateTime.now();
 
-    final tz = _settings.timezone;
+      final openWib =
+          DateTime(now.year, now.month, now.day, open.hour, open.minute);
+      final closeWib =
+          DateTime(now.year, now.month, now.day, close.hour, close.minute);
 
-    final openConverted = tz.convertFromUtc(openWib.toUtc());
-    final closeConverted = tz.convertFromUtc(closeWib.toUtc());
+      final tz = _settings.timezone;
 
-    return '${DateFormat('HH.mm').format(openConverted)}–${DateFormat('HH.mm').format(closeConverted)}';
-  } catch (_) {
-    return hours;
+      final openConverted = tz.convertFromUtc(openWib.toUtc());
+      final closeConverted = tz.convertFromUtc(closeWib.toUtc());
+
+      return '${DateFormat('HH.mm').format(openConverted)}–${DateFormat('HH.mm').format(closeConverted)}';
+    } catch (_) {
+      return hours;
+    }
   }
-}
 
   // ══════════════════════════════════════════════════════════════════════════
   //  INIT
   // ══════════════════════════════════════════════════════════════════════════
 
   @override
-void initState() {
-  super.initState();
-  _initializeMarkers();
-  _initSensors();
-  WisataDataService.instance.load();
-  // [PATCH] Init settings (load timezone & currency dari SharedPreferences)
-  SettingsService.instance.init();
-  // [PATCH] Rebuild UI saat settings berubah
-  SettingsService.instance.addListener(() {
-    if (mounted) setState(() {});
-  });
- 
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (widget.destination != null) {
-      Future.delayed(const Duration(seconds: 2), () {
-        _getRouteTo(widget.destination!, label: widget.placeName);
-      });
-    }
-  });
-}
+  void initState() {
+    super.initState();
+    _initializeMarkers();
+    _initSensors();
+    WisataDataService.instance.load();
+
+    // ✅ FIX: Simpan listener sebagai named method agar bisa di-remove di dispose
+    _settingsListener = () {
+      if (mounted) setState(() {});
+    };
+    SettingsService.instance.addListener(_settingsListener);
+
+    // Init settings (async) — tidak blocking, widget sudah punya default value
+    SettingsService.instance.init();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (widget.destination != null) {
+        Future.delayed(const Duration(seconds: 2), () {
+          _getRouteTo(widget.destination!, label: widget.placeName);
+        });
+      }
+    });
+  }
 
   void _initializeMarkers() {
     _markerDataList = [
-      _MarkerData('sonobudoyo', const LatLng(-7.8025, 110.3638), 'Museum Sonobudoyo'),
-      _MarkerData('kraton', const LatLng(-7.8052, 110.3642), 'Kraton Yogyakarta'),
-      _MarkerData('taman_sari', const LatLng(-7.8098, 110.3592), 'Taman Sari'),
-      _MarkerData('vredeburg', const LatLng(-7.8001, 110.3663), 'Museum Benteng Vredeburg'),
-      _MarkerData('affandi', const LatLng(-7.7827, 110.3962), 'Museum Affandi'),
+      _MarkerData(
+          'sonobudoyo', const LatLng(-7.8025, 110.3638), 'Museum Sonobudoyo'),
+      _MarkerData(
+          'kraton', const LatLng(-7.8052, 110.3642), 'Kraton Yogyakarta'),
+      _MarkerData(
+          'taman_sari', const LatLng(-7.8098, 110.3592), 'Taman Sari'),
+      _MarkerData('vredeburg', const LatLng(-7.8001, 110.3663),
+          'Museum Benteng Vredeburg'),
+      _MarkerData(
+          'affandi', const LatLng(-7.7827, 110.3962), 'Museum Affandi'),
     ];
     _displayedMarkers = _markerDataList.map(_buildMarker).toSet();
   }
@@ -289,7 +316,8 @@ void initState() {
     try {
       final initialPos = await Geolocator.getCurrentPosition();
       if (mounted) {
-        setState(() => _currentPosition = LatLng(initialPos.latitude, initialPos.longitude));
+        setState(
+            () => _currentPosition = LatLng(initialPos.latitude, initialPos.longitude));
       }
     } catch (_) {}
 
@@ -300,7 +328,8 @@ void initState() {
       ),
     ).listen((pos) {
       if (!mounted) return;
-      setState(() => _currentPosition = LatLng(pos.latitude, pos.longitude));
+      setState(
+          () => _currentPosition = LatLng(pos.latitude, pos.longitude));
       _updateMapRotation();
     });
 
@@ -314,7 +343,9 @@ void initState() {
   }
 
   void _updateMapRotation() {
-    if (_mapController == null || _currentPosition == null || !_isAutoRotate) return;
+    if (_mapController == null ||
+        _currentPosition == null ||
+        !_isAutoRotate) return;
     if ((_direction - _lastBearing).abs() < 5) return;
     _lastBearing = _direction;
     _mapController!.animateCamera(
@@ -376,26 +407,23 @@ void initState() {
     );
     setState(() {
       _customMarker = tempMarker;
-      _displayedMarkers = {..._markerDataList.map(_buildMarker).toSet(), tempMarker};
+      _displayedMarkers = {
+        ..._markerDataList.map(_buildMarker).toSet(),
+        tempMarker
+      };
     });
 
     _fetchPlaceInfoFromLatLng(tapped);
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  //  TAP BEBAS — Legacy nearbySearch → Detail (paling kompatibel)
-  //
-  //  Menggunakan maps.googleapis.com (Legacy) karena:
-  //  1. Tidak perlu Places API New diaktifkan terpisah
-  //  2. nearbySearch legacy selalu return hasil selama ada tempat di sekitar
-  //  3. Key yang sama yang sudah dipakai Maps SDK
+  //  FETCH — TAP BEBAS (nearbySearch Legacy)
   // ══════════════════════════════════════════════════════════════════════════
 
   Future<void> _fetchPlaceInfoFromLatLng(LatLng position) async {
     final apiKey = dotenv.get("MAPS_API_KEY");
 
     try {
-      // ── Step 1: nearbySearch Legacy ────────────────────────────────────────
       final nearbyUri = Uri.parse(
         'https://maps.googleapis.com/maps/api/place/nearbysearch/json'
         '?location=${position.latitude},${position.longitude}'
@@ -407,7 +435,8 @@ void initState() {
 
       debugPrint('🔍 nearbySearch: $nearbyUri');
       final nearbyRes = await http.get(nearbyUri);
-      final nearbyJson = json.decode(nearbyRes.body) as Map<String, dynamic>;
+      final nearbyJson =
+          json.decode(nearbyRes.body) as Map<String, dynamic>;
       debugPrint('📍 nearbySearch status: ${nearbyJson['status']}');
 
       String? placeId;
@@ -417,15 +446,16 @@ void initState() {
         final results = nearbyJson['results'] as List;
         if (results.isNotEmpty) {
           placeId = results[0]['place_id'] as String?;
-          fallbackName = results[0]['name'] as String? ?? fallbackName;
+          fallbackName =
+              results[0]['name'] as String? ?? fallbackName;
           debugPrint('✅ Found place: $fallbackName ($placeId)');
         }
       } else {
-        debugPrint('⚠️ nearbySearch error: ${nearbyJson['error_message']}');
+        debugPrint(
+            '⚠️ nearbySearch error: ${nearbyJson['error_message']}');
       }
 
       if (placeId != null) {
-        // ── Step 2: Place Details Legacy ──────────────────────────────────
         final info = await _fetchPlaceDetailLegacy(
           placeId: placeId,
           fallbackName: fallbackName,
@@ -439,7 +469,6 @@ void initState() {
           _updateCustomMarker(position, info.name);
         }
       } else {
-        // ── Step 3: Tidak ada hasil → tampilkan info dari reverse geocode ──
         await _fallbackReverseGeocode(position);
       }
     } catch (e) {
@@ -449,7 +478,7 @@ void initState() {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  //  PLACE DETAILS — Legacy (maps.googleapis.com)
+  //  FETCH — Place Details Legacy
   // ══════════════════════════════════════════════════════════════════════════
 
   Future<PlaceInfo> _fetchPlaceDetailLegacy({
@@ -472,11 +501,13 @@ void initState() {
 
       debugPrint('🔍 placeDetails: $detailUri');
       final detailRes = await http.get(detailUri);
-      final detailJson = json.decode(detailRes.body) as Map<String, dynamic>;
+      final detailJson =
+          json.decode(detailRes.body) as Map<String, dynamic>;
       debugPrint('📋 placeDetails status: ${detailJson['status']}');
 
       if (detailJson['status'] != 'OK') {
-        debugPrint('⚠️ detail error: ${detailJson['error_message']}');
+        debugPrint(
+            '⚠️ detail error: ${detailJson['error_message']}');
         return _buildFallbackInfo(fallbackName, position, localData);
       }
 
@@ -503,9 +534,12 @@ void initState() {
       }
 
       // ── Kategori ─────────────────────────────────────────────────────────
-      final rawTypes = (r['types'] as List?)?.cast<String>() ?? [];
-      final resolvedName = r['name'] as String? ?? fallbackName;
-      final matched = localData ?? LocalPlaceData.findByName(resolvedName);
+      final rawTypes =
+          (r['types'] as List?)?.cast<String>() ?? [];
+      final resolvedName =
+          r['name'] as String? ?? fallbackName;
+      final matched =
+          localData ?? LocalPlaceData.findByName(resolvedName);
       String? category = matched?['category'];
       if (category == null && rawTypes.isNotEmpty) {
         category = _mapGoogleTypeToLabel(rawTypes.first);
@@ -514,11 +548,17 @@ void initState() {
       // ── Price level ───────────────────────────────────────────────────────
       final priceNum = r['price_level'] as int?;
       final priceLevel = priceNum != null
-          ? ['Gratis', 'Murah (Rp)', 'Sedang (Rp Rp)', 'Mahal (Rp Rp Rp)',
-              'Sangat Mahal (Rp Rp Rp Rp)'][priceNum.clamp(0, 4)]
+          ? [
+              'Gratis',
+              'Murah (Rp)',
+              'Sedang (Rp Rp)',
+              'Mahal (Rp Rp Rp)',
+              'Sangat Mahal (Rp Rp Rp Rp)'
+            ][priceNum.clamp(0, 4)]
           : null;
 
-      debugPrint('✅ Detail lengkap: $resolvedName | rating=${r['rating']} | jam=${openHours.length} hari');
+      debugPrint(
+          '✅ Detail lengkap: $resolvedName | rating=${r['rating']} | jam=${openHours.length} hari');
 
       return PlaceInfo(
         name: resolvedName,
@@ -529,8 +569,9 @@ void initState() {
         website: r['website'] as String?,
         openingHours: openHours,
         isOpenNow: oh?['open_now'] as bool?,
-        photoName: photoRef,   // pakai field photoName tapi isi photo_reference
-        ticketPrice: await _resolveTicketPrice(position, matched?['ticketPrice']),
+        photoName: photoRef,
+        ticketPrice:
+            await _resolveTicketPrice(position, matched?['ticketPrice']),
         category: category,
         description: matched?['description'],
         position: position,
@@ -544,7 +585,7 @@ void initState() {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  //  FIND PLACE + DETAIL — untuk marker terdaftar & search hasil
+  //  FETCH — FindPlace + Detail (marker terdaftar & search)
   // ══════════════════════════════════════════════════════════════════════════
 
   Future<PlaceInfo> _fetchPlaceInfoByName({
@@ -555,7 +596,6 @@ void initState() {
     final apiKey = dotenv.get("MAPS_API_KEY");
 
     try {
-      // findplacefromtext legacy — paling akurat untuk nama spesifik
       final findUri = Uri.parse(
         'https://maps.googleapis.com/maps/api/place/findplacefromtext/json'
         '?input=${Uri.encodeComponent(name)}'
@@ -567,7 +607,8 @@ void initState() {
 
       debugPrint('🔍 findPlace: $name');
       final findRes = await http.get(findUri);
-      final findJson = json.decode(findRes.body) as Map<String, dynamic>;
+      final findJson =
+          json.decode(findRes.body) as Map<String, dynamic>;
       debugPrint('📌 findPlace status: ${findJson['status']}');
 
       final candidates = findJson['candidates'] as List?;
@@ -591,18 +632,19 @@ void initState() {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  //  FALLBACK — reverse geocode saja (tanpa Places API)
+  //  FALLBACK — reverse geocode
   // ══════════════════════════════════════════════════════════════════════════
 
   Future<void> _fallbackReverseGeocode(LatLng position) async {
     try {
-      final placemarks =
-          await placemarkFromCoordinates(position.latitude, position.longitude);
+      final placemarks = await placemarkFromCoordinates(
+          position.latitude, position.longitude);
       final p = placemarks.first;
       final nameParts = [p.name, p.subLocality, p.locality]
           .where((s) => s != null && s.isNotEmpty)
           .toList();
-      final name = nameParts.isNotEmpty ? nameParts.join(', ') : 'Lokasi ini';
+      final name =
+          nameParts.isNotEmpty ? nameParts.join(', ') : 'Lokasi ini';
       final address = [p.subAdministrativeArea, p.administrativeArea]
           .where((s) => s != null && s.isNotEmpty)
           .join(', ');
@@ -628,8 +670,6 @@ void initState() {
     }
   }
 
-
-
   PlaceInfo _buildFallbackInfo(
       String name, LatLng position, Map<String, String>? localData) {
     return PlaceInfo(
@@ -652,20 +692,21 @@ void initState() {
     );
     setState(() {
       _customMarker = marker;
-      _displayedMarkers = {..._markerDataList.map(_buildMarker).toSet(), marker};
+      _displayedMarkers = {
+        ..._markerDataList.map(_buildMarker).toSet(),
+        marker
+      };
     });
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  //  URL FOTO — mendukung Legacy photo_reference & Places API New
+  //  URL FOTO
   // ══════════════════════════════════════════════════════════════════════════
 
-  /// Legacy photo_reference (tanpa '/') → maps.googleapis.com
-  /// New API resource name (mengandung '/') → places.googleapis.com
   String _photoUrl(String photoRef) {
     final apiKey = dotenv.get("MAPS_API_KEY");
     if (photoRef.contains('/')) {
-      return 'https://places.googleapis.com/v1/\$photoRef/media'
+      return 'https://places.googleapis.com/v1/$photoRef/media'
           '?maxWidthPx=600&key=$apiKey';
     }
     return 'https://maps.googleapis.com/maps/api/place/photo'
@@ -708,19 +749,9 @@ void initState() {
     return map[type] ?? 'Tempat';
   }
 
-  String? _mapPriceLevel(String? level) {
-    const map = {
-      'PRICE_LEVEL_FREE': 'Gratis',
-      'PRICE_LEVEL_INEXPENSIVE': 'Murah (Rp)',
-      'PRICE_LEVEL_MODERATE': 'Sedang (Rp Rp)',
-      'PRICE_LEVEL_EXPENSIVE': 'Mahal (Rp Rp Rp)',
-      'PRICE_LEVEL_VERY_EXPENSIVE': 'Sangat Mahal (Rp Rp Rp Rp)',
-    };
-    return level != null ? map[level] : null;
-  }
-
   String _formatCount(int count) {
-    if (count >= 1000000) return '${(count / 1000000).toStringAsFixed(1)}jt';
+    if (count >= 1000000)
+      return '${(count / 1000000).toStringAsFixed(1)}jt';
     if (count >= 1000) return '${(count / 1000).toStringAsFixed(1)}rb';
     return count.toString();
   }
@@ -743,12 +774,14 @@ void initState() {
     });
 
     try {
-      final fullQuery = query.length < 20 ? '$query, Yogyakarta' : query;
+      final fullQuery =
+          query.length < 20 ? '$query, Yogyakarta' : query;
       final locations = await locationFromAddress(fullQuery);
 
       if (locations.isEmpty) {
         setState(() {
-          _searchError = 'Lokasi "$query" tidak ditemukan. Coba kata kunci lain.';
+          _searchError =
+              'Lokasi "$query" tidak ditemukan. Coba kata kunci lain.';
           _isSearching = false;
         });
         return;
@@ -757,12 +790,15 @@ void initState() {
       final parsed = <Map<String, dynamic>>[];
       for (final loc in locations.take(4)) {
         try {
-          final placemarks =
-              await placemarkFromCoordinates(loc.latitude, loc.longitude);
+          final placemarks = await placemarkFromCoordinates(
+              loc.latitude, loc.longitude);
           final p = placemarks.first;
-          final parts = [p.name, p.subLocality, p.locality, p.administrativeArea]
-              .where((s) => s != null && s.isNotEmpty)
-              .toList();
+          final parts = [
+            p.name,
+            p.subLocality,
+            p.locality,
+            p.administrativeArea
+          ].where((s) => s != null && s.isNotEmpty).toList();
           parsed.add({
             'name': parts.isNotEmpty ? parts.join(', ') : fullQuery,
             'lat': loc.latitude,
@@ -789,7 +825,8 @@ void initState() {
       }
     } catch (e) {
       setState(() {
-        _searchError = 'Lokasi tidak ditemukan. Coba kata kunci lebih spesifik.';
+        _searchError =
+            'Lokasi tidak ditemukan. Coba kata kunci lebih spesifik.';
         _isSearching = false;
       });
     }
@@ -799,7 +836,8 @@ void initState() {
     setState(() => _showResults = false);
     _searchController.text = result['name'];
 
-    final dest = LatLng(result['lat'] as double, result['lng'] as double);
+    final dest =
+        LatLng(result['lat'] as double, result['lng'] as double);
 
     setState(() {
       _isLoadingPlaceInfo = true;
@@ -831,7 +869,8 @@ void initState() {
   Future<void> _getRouteTo(LatLng destination, {String? label}) async {
     if (_currentPosition == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Mencari lokasi Anda... mohon tunggu.")),
+        const SnackBar(
+            content: Text("Mencari lokasi Anda... mohon tunggu.")),
       );
       return;
     }
@@ -850,8 +889,9 @@ void initState() {
       );
 
       if (result.status == 'OK' && result.points.isNotEmpty) {
-        final coords =
-            result.points.map((p) => LatLng(p.latitude, p.longitude)).toList();
+        final coords = result.points
+            .map((p) => LatLng(p.latitude, p.longitude))
+            .toList();
 
         setState(() {
           _polylines = {
@@ -867,8 +907,10 @@ void initState() {
           };
         });
 
-        final bounds = _buildBounds(_currentPosition!, destination);
-        _mapController?.animateCamera(CameraUpdate.newLatLngBounds(bounds, 100));
+        final bounds =
+            _buildBounds(_currentPosition!, destination);
+        _mapController?.animateCamera(
+            CameraUpdate.newLatLngBounds(bounds, 100));
 
         if (label != null && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -884,7 +926,8 @@ void initState() {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text("Rute tidak tersedia: ${result.errorMessage}"),
+              content:
+                  Text("Rute tidak tersedia: ${result.errorMessage}"),
               backgroundColor: Colors.red,
             ),
           );
@@ -925,19 +968,20 @@ void initState() {
       _selectedPosition = null;
       _isLoadingPlaceInfo = false;
     });
-    _mapController?.animateCamera(CameraUpdate.newLatLngZoom(_center, 14));
+    _mapController?.animateCamera(
+        CameraUpdate.newLatLngZoom(_center, 14));
   }
 
   @override
-void dispose() {
-  _compassSubscription?.cancel();
-  _positionStream?.cancel();
-  _searchController.dispose();
-  _searchFocus.dispose();
-  // [PATCH] Tidak perlu removeListener karena kita pakai anonymous listener;
-  // untuk production gunakan named method agar bisa di-remove.
-  super.dispose();
-}
+  void dispose() {
+    _compassSubscription?.cancel();
+    _positionStream?.cancel();
+    _searchController.dispose();
+    _searchFocus.dispose();
+    // ✅ FIX: Pakai named listener agar bisa di-remove dengan benar
+    SettingsService.instance.removeListener(_settingsListener);
+    super.dispose();
+  }
 
   // ══════════════════════════════════════════════════════════════════════════
   //  BUILD
@@ -945,7 +989,8 @@ void dispose() {
 
   @override
   Widget build(BuildContext context) {
-    final bool panelVisible = _isLoadingPlaceInfo || _selectedPlaceInfo != null;
+    final bool panelVisible =
+        _isLoadingPlaceInfo || _selectedPlaceInfo != null;
 
     return Scaffold(
       appBar: AppBar(
@@ -972,7 +1017,8 @@ void dispose() {
           // ── PETA ──────────────────────────────────────────────────────────
           GoogleMap(
             onMapCreated: (c) => _mapController = c,
-            initialCameraPosition: CameraPosition(target: _center, zoom: 14),
+            initialCameraPosition:
+                CameraPosition(target: _center, zoom: 14),
             markers: _displayedMarkers,
             polylines: _polylines,
             myLocationEnabled: true,
@@ -1000,19 +1046,22 @@ void dispose() {
                     decoration: InputDecoration(
                       hintText: "Cari tempat, alamat, atau area…",
                       hintStyle: const TextStyle(fontSize: 13),
-                      prefixIcon: Icon(Icons.search, color: primaryColor),
+                      prefixIcon:
+                          Icon(Icons.search, color: primaryColor),
                       suffixIcon: _isSearching
                           ? const Padding(
                               padding: EdgeInsets.all(12),
                               child: SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2),
                               ),
                             )
                           : _searchController.text.isNotEmpty
                               ? IconButton(
-                                  icon: const Icon(Icons.close, size: 18),
+                                  icon: const Icon(Icons.close,
+                                      size: 18),
                                   onPressed: _clearAll,
                                 )
                               : null,
@@ -1057,12 +1106,13 @@ void dispose() {
                     borderRadius: BorderRadius.circular(16),
                     elevation: 4,
                     child: ListView.separated(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      padding:
+                          const EdgeInsets.symmetric(vertical: 6),
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: _geocodeResults.length,
-                      separatorBuilder: (_, __) =>
-                          const Divider(height: 1, indent: 16, endIndent: 16),
+                      separatorBuilder: (_, __) => const Divider(
+                          height: 1, indent: 16, endIndent: 16),
                       itemBuilder: (context, i) {
                         final r = _geocodeResults[i];
                         return ListTile(
@@ -1092,15 +1142,16 @@ void dispose() {
               right: 0,
               child: Center(
                 child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 8),
                   decoration: BoxDecoration(
                     color: Colors.black54,
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: const Text(
                     "💡 Tap di mana saja untuk info tempat",
-                    style: TextStyle(color: Colors.white, fontSize: 12),
+                    style:
+                        TextStyle(color: Colors.white, fontSize: 12),
                   ),
                 ),
               ),
@@ -1133,7 +1184,8 @@ void dispose() {
                 const SizedBox(height: 10),
                 FloatingActionButton.small(
                   heroTag: "rotate",
-                  backgroundColor: _isAutoRotate ? primaryColor : Colors.grey,
+                  backgroundColor:
+                      _isAutoRotate ? primaryColor : Colors.grey,
                   foregroundColor: Colors.white,
                   onPressed: () =>
                       setState(() => _isAutoRotate = !_isAutoRotate),
@@ -1155,9 +1207,13 @@ void dispose() {
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(20)),
         boxShadow: [
-          BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, -4))
+          BoxShadow(
+              color: Colors.black26,
+              blurRadius: 12,
+              offset: Offset(0, -4))
         ],
       ),
       padding: const EdgeInsets.all(24),
@@ -1173,7 +1229,8 @@ void dispose() {
           ),
           const SizedBox(height: 20),
           Row(children: [
-            CircularProgressIndicator(color: primaryColor, strokeWidth: 3),
+            CircularProgressIndicator(
+                color: primaryColor, strokeWidth: 3),
             const SizedBox(width: 16),
             const Text('Memuat informasi tempat…',
                 style: TextStyle(fontSize: 14, color: Colors.grey)),
@@ -1185,7 +1242,7 @@ void dispose() {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  //  WIDGET — Info Panel (Google Maps style)
+  //  WIDGET — Info Panel
   // ══════════════════════════════════════════════════════════════════════════
 
   Widget _buildPlaceInfoPanel(PlaceInfo info) {
@@ -1193,9 +1250,13 @@ void dispose() {
       constraints: const BoxConstraints(maxHeight: 420),
       decoration: const BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(20)),
         boxShadow: [
-          BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, -4))
+          BoxShadow(
+              color: Colors.black26,
+              blurRadius: 12,
+              offset: Offset(0, -4))
         ],
       ),
       child: Column(
@@ -1203,7 +1264,8 @@ void dispose() {
         children: [
           // ── Handle bar + tutup ───────────────────────────────────────────
           Padding(
-            padding: const EdgeInsets.only(top: 12, left: 12, right: 12),
+            padding:
+                const EdgeInsets.only(top: 12, left: 12, right: 12),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -1220,7 +1282,8 @@ void dispose() {
                     _selectedPlaceInfo = null;
                     _selectedPosition = null;
                   }),
-                  child: const Icon(Icons.close, size: 20, color: Colors.grey),
+                  child: const Icon(Icons.close,
+                      size: 20, color: Colors.grey),
                 ),
               ],
             ),
@@ -1247,19 +1310,23 @@ void dispose() {
                             height: 150,
                             decoration: BoxDecoration(
                               color: Colors.grey[200],
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius:
+                                  BorderRadius.circular(12),
                             ),
                             child: Center(
                               child: CircularProgressIndicator(
-                                  color: primaryColor, strokeWidth: 2),
+                                  color: primaryColor,
+                                  strokeWidth: 2),
                             ),
                           );
                         },
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        errorBuilder: (_, __, ___) =>
+                            const SizedBox.shrink(),
                       ),
                     ),
 
-                  if (info.photoName != null) const SizedBox(height: 12),
+                  if (info.photoName != null)
+                    const SizedBox(height: 12),
 
                   // ── Nama & badge kategori ────────────────────────────────
                   Row(
@@ -1304,37 +1371,46 @@ void dispose() {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (info.rating != null) ...[
-                        Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Icon(Icons.star_rounded,
-                              color: Colors.amber, size: 18),
-                          const SizedBox(width: 2),
-                          Text(
-                            info.rating!.toStringAsFixed(1),
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w600, fontSize: 13),
-                          ),
-                          if (info.userRatingsTotal != null)
-                            Text(
-                              ' (${_formatCount(info.userRatingsTotal!)} ulasan)',
-                              style: const TextStyle(
-                                  color: Colors.grey, fontSize: 12),
-                            ),
-                        ]),
+                        Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.star_rounded,
+                                  color: Colors.amber, size: 18),
+                              const SizedBox(width: 2),
+                              Text(
+                                info.rating!.toStringAsFixed(1),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13),
+                              ),
+                              if (info.userRatingsTotal != null)
+                                Text(
+                                  ' (${_formatCount(info.userRatingsTotal!)} ulasan)',
+                                  style: const TextStyle(
+                                      color: Colors.grey,
+                                      fontSize: 12),
+                                ),
+                            ]),
                       ],
-                      if (info.isOpenNow != null)
-                      Padding(
-  padding: const EdgeInsets.only(top: 4),
-  child: Row(
-    children: [
-      Icon(Icons.public, size: 13, color: Colors.grey.shade400),
-      const SizedBox(width: 4),
-      Text(
-        'Waktu lokal: ${_settings.currentTimeFormatted}',
-        style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
-      ),
-    ],
-  ),
-),
+                      if (info.isOpenNow != null) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.public,
+                                  size: 13,
+                                  color: Colors.grey.shade400),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Waktu lokal: ${_settings.currentTimeFormatted}',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.grey.shade500),
+                              ),
+                            ],
+                          ),
+                        ),
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 3),
@@ -1357,6 +1433,7 @@ void dispose() {
                             ),
                           ),
                         ),
+                      ],
                       if (info.priceLevel != null)
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -1380,8 +1457,8 @@ void dispose() {
 
                   // ── Alamat ───────────────────────────────────────────────
                   if (info.address.isNotEmpty)
-                    _infoRow(Icons.location_on_outlined, info.address,
-                        Colors.grey.shade700),
+                    _infoRow(Icons.location_on_outlined,
+                        info.address, Colors.grey.shade700),
 
                   // ── Harga tiket ──────────────────────────────────────────
                   if (info.ticketPrice != null) ...[
@@ -1422,7 +1499,9 @@ void dispose() {
                     Text(
                       info.description!,
                       style: const TextStyle(
-                          fontSize: 12, color: Colors.grey, height: 1.5),
+                          fontSize: 12,
+                          color: Colors.grey,
+                          height: 1.5),
                     ),
                   ],
 
@@ -1433,19 +1512,23 @@ void dispose() {
                     width: double.infinity,
                     child: ElevatedButton.icon(
                       onPressed: () {
-                        final pos = info.position ?? _selectedPosition;
+                        final pos =
+                            info.position ?? _selectedPosition;
                         if (pos != null) {
                           _getRouteTo(pos, label: info.name);
                         }
                       },
-                      icon: const Icon(Icons.directions, size: 18),
+                      icon:
+                          const Icon(Icons.directions, size: 18),
                       label: const Text('Petunjuk Arah'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: primaryColor,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
+                            borderRadius:
+                                BorderRadius.circular(12)),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 12),
                       ),
                     ),
                   ),
@@ -1470,7 +1553,8 @@ void dispose() {
         const SizedBox(width: 8),
         Expanded(
           child: Text(text,
-              style: TextStyle(fontSize: 12, color: color, height: 1.4)),
+              style:
+                  TextStyle(fontSize: 12, color: color, height: 1.4)),
         ),
       ],
     );
@@ -1481,72 +1565,75 @@ void dispose() {
   // ══════════════════════════════════════════════════════════════════════════
 
   Widget _buildOpeningHoursSection(List<OpeningHoursDay> hours) {
-  final tz = _settings.timezone;
+    final tz = _settings.timezone;
 
-  final nowInTz = tz.convertFromUtc(DateTime.now().toUtc());
-  final dayIndex = nowInTz.weekday;
+    final nowInTz = tz.convertFromUtc(DateTime.now().toUtc());
+    final dayIndex = nowInTz.weekday;
 
-  final dayNames = [
-    'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'
-  ];
-  final todayName = dayNames[dayIndex - 1];
+    final dayNames = [
+      'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'
+    ];
+    final todayName = dayNames[dayIndex - 1];
 
-  OpeningHoursDay? todayHours;
-  try {
-    todayHours = hours.firstWhere(
-      (h) => h.day.toLowerCase().contains(todayName.toLowerCase()),
-    );
-  } catch (_) {
-    todayHours = hours.isNotEmpty ? hours.first : null;
-  }
+    // ✅ FIX UTAMA: Ganti firstWhere (tanpa orElse) → loop manual
+    // firstWhere tanpa orElse akan throw StateError jika tidak ketemu
+    OpeningHoursDay? todayHours;
+    for (final h in hours) {
+      if (h.day.toLowerCase().contains(todayName.toLowerCase())) {
+        todayHours = h;
+        break;
+      }
+    }
+    // Fallback ke hari pertama jika hari ini tidak ditemukan
+    todayHours ??= hours.isNotEmpty ? hours.first : null;
 
-  final converted =
-      todayHours != null ? _convertHours(todayHours.hours) : null;
+    final converted =
+        todayHours != null ? _convertHours(todayHours.hours) : null;
 
-  return Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const Icon(Icons.access_time, size: 16, color: Colors.grey),
-      const SizedBox(width: 8),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (todayHours != null) ...[
-              Text(
-                '${todayHours.hours} (WIB)',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.black87,
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.access_time, size: 16, color: Colors.grey),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (todayHours != null) ...[
+                Text(
+                  '${todayHours.hours} (WIB)',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black87,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Waktu Anda: $converted (${tz.shortLabel})',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: Colors.grey,
+                const SizedBox(height: 2),
+                Text(
+                  'Waktu Anda: $converted (${tz.shortLabel})',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Colors.grey,
+                  ),
                 ),
-              ),
+              ],
+
+              const SizedBox(height: 4),
+
+              // Hari lain (selain hari ini)
+              ...hours
+                  .where((h) => h != todayHours)
+                  .map((h) => Text(
+                        '${h.day}: ${h.hours}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey,
+                        ),
+                      )),
             ],
-
-            const SizedBox(height: 4),
-
-            // hari lain tetap default
-            ...hours
-                .where((h) => h != todayHours)
-                .map((h) => Text(
-                      '${h.day}: ${h.hours}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey,
-                      ),
-                    )),
-          ],
+          ),
         ),
-      ),
-    ],
-  );
-}
+      ],
+    );
+  }
 }
